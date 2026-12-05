@@ -6,7 +6,6 @@ import {
   Layers,
   Clock3,
   History,
-  FileUp,
   Bot,
   MessageSquareText,
   PieChart,
@@ -15,10 +14,7 @@ import {
   BellRing,
   BarChart3,
   PiggyBank,
-  UploadCloud,
   Send,
-  Download,
-  Trash2,
 } from 'lucide';
 import { mountHero3D } from './three-hero.js';
 import { destroyCharts, renderAnalyticsCharts } from './charts.js';
@@ -31,7 +27,6 @@ const ICONS = {
   Layers,
   Clock3,
   History,
-  FileUp,
   Bot,
   MessageSquareText,
   PieChart,
@@ -40,10 +35,7 @@ const ICONS = {
   BellRing,
   BarChart3,
   PiggyBank,
-  UploadCloud,
   Send,
-  Download,
-  Trash2,
 };
 
 function refreshIcons() {
@@ -71,13 +63,6 @@ const todayISO = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-const formatBytes = (bytes) => {
-  const b = Number(bytes || 0);
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
-};
-
 const CATEGORIES = [
   'Entertainment',
   'Music',
@@ -96,13 +81,15 @@ const state = {
   subscriptions: [],
   payments: [],
   upcoming: { overdue: [], due_today: [], due_3_days: [], due_7_days: [], unread_reminders: [], all_upcoming: [] },
-  files: [],
   agents: null,
   summary: null,
   settings: { monthly_limit: '5000' },
   searchQuery: '',
   categoryFilter: 'All',
   statusFilter: 'Active',
+  selectedYear: new Date().getFullYear(),
+  selectedMonthKey: todayISO().slice(0, 7),
+  selectedMonthTab: 'pending',
   alertsDismissed: sessionStorage.getItem('autoguard_alerts_dismissed') === 'yes',
   chatHistory: [
     {
@@ -225,11 +212,10 @@ async function loadLandingMetrics() {
 }
 
 async function refreshAllData() {
-  const [subsRes, payRes, upRes, fileRes, agentRes, sumRes, setRes] = await Promise.all([
+  const [subsRes, payRes, upRes, agentRes, sumRes, setRes] = await Promise.all([
     api('/api/subscriptions'),
     api('/api/payments'),
     api('/api/upcoming'),
-    api('/api/files'),
     api('/api/agents'),
     api('/api/analytics/summary'),
     api('/api/settings'),
@@ -237,7 +223,6 @@ async function refreshAllData() {
   state.subscriptions = subsRes.subscriptions || [];
   state.payments = payRes.payments || [];
   state.upcoming = upRes;
-  state.files = fileRes.files || [];
   state.agents = agentRes.agents || null;
   state.summary = sumRes;
   state.settings = setRes.settings || { monthly_limit: '5000' };
@@ -548,7 +533,7 @@ function renderDashboardPage() {
       <button type="button" class="btn-xs" onclick="navigate('Subscriptions')">Manage &amp; Filter</button>
     </div>
     <div class="grid">
-      ${active.length ? active.map(subscriptionCard).join('') : '<div class="panel empty">No active subscriptions yet. Add your first subscription or upload a billing statement.</div>'}
+      ${active.length ? active.map(subscriptionCard).join('') : '<div class="panel empty">No active subscriptions yet. Add your first subscription to get started.</div>'}
     </div>
   `;
 }
@@ -588,6 +573,7 @@ function renderSubscriptionsPage() {
           .map((st) => `<option value="${st}" ${state.statusFilter === st ? 'selected' : ''}>${st === 'All' ? 'All Statuses' : st}</option>`)
           .join('')}
       </select>
+      <button type="button" class="secondary" style="flex: 0 0 auto;" onclick="navigate('Upcoming Payments')">Monthly Pending / Completed</button>
     </div>
     <div id="cardsGrid" class="grid">
       ${list.length ? list.map(subscriptionCard).join('') : '<div class="panel empty full">No matching subscriptions found.</div>'}
@@ -610,8 +596,98 @@ window.onFilterChange = function onFilterChange() {
   }
 };
 
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function isSubScheduledInMonth(sub, year, monthIndex) {
+  if (sub.status !== 'Active') return false;
+  const targetYM = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  const startYM = String(sub.start_date || '').slice(0, 7);
+  if (startYM && targetYM < startYM) return false;
+  if (sub.cycle === 'Yearly') {
+    const dueMonth = Number(String(sub.next_payment_date || '').slice(5, 7)) - 1;
+    return dueMonth === monthIndex;
+  }
+  if (sub.cycle === 'Quarterly') {
+    const dueYear = Number(String(sub.next_payment_date || '').slice(0, 4)) || year;
+    const dueMonth = (Number(String(sub.next_payment_date || '').slice(5, 7)) || 1) - 1;
+    const diff = (year - dueYear) * 12 + (monthIndex - dueMonth);
+    return ((diff % 3) + 3) % 3 === 0;
+  }
+  return true;
+}
+
+function getMonthBreakdown(year, monthIndex) {
+  const ym = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  const monthPayments = state.payments.filter(
+    (p) => p.status !== 'Cancelled' && String(p.payment_date || '').slice(0, 7) === ym
+  );
+  const scheduledSubs = state.subscriptions.filter((s) => isSubScheduledInMonth(s, year, monthIndex));
+
+  const pending = [];
+  const completed = [...monthPayments];
+
+  for (const s of scheduledSubs) {
+    const isPaidInMonth = monthPayments.some(
+      (p) =>
+        Number(p.subscription_id) === Number(s.id) ||
+        String(p.service_name || '').toLowerCase() === String(s.name || '').toLowerCase()
+    );
+    if (!isPaidInMonth) {
+      pending.push(s);
+    }
+  }
+
+  return {
+    ym,
+    label: `${MONTH_NAMES[monthIndex]} ${year}`,
+    shortLabel: MONTH_NAMES[monthIndex].slice(0, 3),
+    pending,
+    completed,
+    pendingTotal: pending.reduce((sum, s) => sum + Number(s.amount || 0), 0),
+    completedTotal: completed.reduce((sum, p) => sum + Number(p.amount || 0), 0),
+  };
+}
+
+window.selectMonthStatus = function selectMonthStatus(ym, tab) {
+  state.selectedMonthKey = ym;
+  state.selectedMonthTab = tab;
+  renderWorkspace();
+  document.getElementById('monthlyDetailPanel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+};
+
+window.changeTrackerYear = function changeTrackerYear(yearStr) {
+  const yr = Number(yearStr) || new Date().getFullYear();
+  state.selectedYear = yr;
+  const curMonthPart = String(state.selectedMonthKey || todayISO().slice(0, 7)).slice(5, 7) || '01';
+  state.selectedMonthKey = `${yr}-${curMonthPart}`;
+  renderWorkspace();
+};
+
 function renderUpcomingPage() {
   const { overdue = [], due_today = [], due_3_days = [], due_7_days = [], all_upcoming = [] } = state.upcoming;
+  const year = state.selectedYear || new Date().getFullYear();
+  const years = [year - 1, year, year + 1];
+  const monthsData = MONTH_NAMES.map((_, idx) => getMonthBreakdown(year, idx));
+  const selectedData =
+    monthsData.find((m) => m.ym === state.selectedMonthKey) ||
+    monthsData[new Date().getMonth()] ||
+    monthsData[0];
+
+  const defaultPayDateForMonth = (ym) => (ym === todayISO().slice(0, 7) ? todayISO() : `${ym}-05`);
+
   const bucketRow = (s) => `
     <tr>
       <td><b>${esc(s.name)}</b><br><small>${esc(s.plan)} · ${esc(s.category)}</small></td>
@@ -634,6 +710,122 @@ function renderUpcomingPage() {
       <div class="stat"><small>DUE TODAY</small><strong>${due_today.length}</strong><small>Due ${fmtDate(todayISO())}</small></div>
       <div class="stat"><small>NEXT 3 DAYS</small><strong>${due_3_days.length}</strong><small>Immediate renewals</small></div>
       <div class="stat"><small>NEXT 4–7 DAYS</small><strong>${due_7_days.length}</strong><small>Upcoming this week</small></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h3>Monthly Subscription Status (${year})</h3>
+          <small>Choose Pending Subscriptions or Completed Subscriptions for any individual month.</small>
+        </div>
+        <select style="width: auto; min-width: 110px;" onchange="changeTrackerYear(this.value)" aria-label="Select year">
+          ${years.map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('')}
+        </select>
+      </div>
+
+      <div class="months-grid">
+        ${monthsData
+          .map((m) => {
+            const isSelected = m.ym === selectedData.ym;
+            const pendingActive = isSelected && state.selectedMonthTab === 'pending';
+            const completedActive = isSelected && state.selectedMonthTab === 'completed';
+            return `
+              <div class="month-card ${isSelected ? 'selected' : ''}">
+                <div class="month-card-head">
+                  <strong>${esc(m.label)}</strong>
+                  <small class="tabular-nums">${rs(m.pendingTotal + m.completedTotal)}</small>
+                </div>
+                <div class="month-btn-row">
+                  <button
+                    type="button"
+                    class="month-status-btn ${pendingActive ? 'active-pending' : ''}"
+                    onclick="selectMonthStatus('${m.ym}', 'pending')"
+                  >
+                    Pending Subscriptions (${m.pending.length})
+                  </button>
+                  <button
+                    type="button"
+                    class="month-status-btn ${completedActive ? 'active-completed' : ''}"
+                    onclick="selectMonthStatus('${m.ym}', 'completed')"
+                  >
+                    Completed Subscriptions (${m.completed.length})
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+
+      <div id="monthlyDetailPanel" class="panel" style="margin-bottom: 0;">
+        <div class="panel-head">
+          <div>
+            <h3>${esc(selectedData.label)} — ${state.selectedMonthTab === 'pending' ? 'Pending Subscriptions' : 'Completed Subscriptions'}</h3>
+            <small>
+              ${
+                state.selectedMonthTab === 'pending'
+                  ? `${selectedData.pending.length} pending item(s) totaling ${rs(selectedData.pendingTotal)}`
+                  : `${selectedData.completed.length} completed payment(s) totaling ${rs(selectedData.completedTotal)}`
+              }
+            </small>
+          </div>
+          <div class="file-actions">
+            <button type="button" class="month-status-btn ${state.selectedMonthTab === 'pending' ? 'active-pending' : ''}" onclick="selectMonthStatus('${selectedData.ym}', 'pending')">
+              Pending (${selectedData.pending.length})
+            </button>
+            <button type="button" class="month-status-btn ${state.selectedMonthTab === 'completed' ? 'active-completed' : ''}" onclick="selectMonthStatus('${selectedData.ym}', 'completed')">
+              Completed (${selectedData.completed.length})
+            </button>
+          </div>
+        </div>
+
+        ${
+          state.selectedMonthTab === 'pending'
+            ? selectedData.pending.length
+              ? `<div class="table-wrap"><table class="table">
+                  <thead><tr><th>Service</th><th>Category</th><th>Cycle</th><th class="num">Amount</th><th>Method</th><th>Action</th></tr></thead>
+                  <tbody>
+                    ${selectedData.pending
+                      .map(
+                        (s) => `
+                      <tr>
+                        <td><b>${esc(s.name)}</b><br><small>${esc(s.plan)}</small></td>
+                        <td>${esc(s.category)}</td>
+                        <td>${esc(s.cycle)}</td>
+                        <td class="num">${rs(s.amount)}</td>
+                        <td>${esc(s.method)}</td>
+                        <td>
+                          <button type="button" class="btn-xs" onclick="markPaid(${s.id}, '${defaultPayDateForMonth(selectedData.ym)}')">Mark Paid</button>
+                        </td>
+                      </tr>
+                    `
+                      )
+                      .join('')}
+                  </tbody>
+                </table></div>`
+              : `<p class="empty">All scheduled subscriptions for ${esc(selectedData.label)} are completed!</p>`
+            : selectedData.completed.length
+              ? `<div class="table-wrap"><table class="table">
+                  <thead><tr><th>Service</th><th class="num">Paid Amount</th><th>Payment Date</th><th>Method</th><th>Notes</th></tr></thead>
+                  <tbody>
+                    ${selectedData.completed
+                      .map(
+                        (p) => `
+                      <tr>
+                        <td><b>${esc(p.service_name)}</b></td>
+                        <td class="num">${rs(p.amount)}</td>
+                        <td class="tabular-nums">${fmtDate(p.payment_date)}</td>
+                        <td>${esc(p.method)}</td>
+                        <td class="muted">${esc(p.notes || 'Paid')}</td>
+                      </tr>
+                    `
+                      )
+                      .join('')}
+                  </tbody>
+                </table></div>`
+              : `<p class="empty">No completed subscriptions recorded yet for ${esc(selectedData.label)}.</p>`
+        }
+      </div>
     </div>
 
     ${
@@ -668,7 +860,7 @@ function renderPaymentHistoryPage() {
       <div class="panel-head">
         <div>
           <h3>Recorded Payment History</h3>
-          <small>Actual transactions recorded when marking subscriptions paid, importing bills, or logging manually.</small>
+          <small>Actual transactions recorded when marking subscriptions paid or logging manually.</small>
         </div>
         <button type="button" class="primary" onclick="openManualPaymentModal()">+ Log Payment</button>
       </div>
@@ -699,254 +891,21 @@ function renderPaymentHistoryPage() {
   `;
 }
 
-function renderFilesPage() {
-  return `
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h3>Upload Subscription Bills &amp; Statements</h3>
-          <small>Supported formats: PDF, CSV, XLSX, PNG, JPG, JPEG (max 10 MB). Extracted records require your confirmation before saving.</small>
-        </div>
-      </div>
-
-      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload file via drag and drop or click">
-        <div class="dropzone-icon"><i data-lucide="upload-cloud"></i></div>
-        <p style="margin: 0 0 6px; font-weight: 600;">Drag and drop your statement or receipt here</p>
-        <p class="muted" style="margin: 0 0 14px;">or select a file from your device</p>
-        <input id="fileInput" type="file" accept=".pdf,.csv,.xlsx,.png,.jpg,.jpeg" hidden />
-        <button type="button" class="primary" onclick="document.getElementById('fileInput').click()">Choose File</button>
-        <div id="uploadProgressWrap" class="upload-progress" hidden>
-          <div id="uploadProgressBar" class="upload-progress-bar"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="panel">
-      <div class="panel-head">
-        <h3>Uploaded Files (${state.files.length})</h3>
-      </div>
-      ${
-        state.files.length
-          ? state.files
-              .map(
-                (f) => `
-            <div class="file-row">
-              <div class="file-info">
-                <div class="file-badge">${esc(f.file_type)}</div>
-                <div>
-                  <b>${esc(f.original_name)}</b>
-                  <p class="sub-meta-line">${formatBytes(f.size_bytes)} · Uploaded ${esc(f.uploaded_at)} · Status: ${esc(f.processing_status)}</p>
-                  <p class="sub-meta-line">${esc(f.extracted_summary)}</p>
-                </div>
-              </div>
-              <div class="file-actions">
-                <button type="button" class="secondary" onclick="openFileReviewModal(${f.id})">Review &amp; Import</button>
-                <a class="secondary" href="/api/files/${f.id}/download" download>Download</a>
-                <button type="button" class="danger" onclick="deleteUploadedFile(${f.id})">Delete</button>
-              </div>
-            </div>
-          `
-              )
-              .join('')
-          : '<div class="empty">No files uploaded yet.</div>'
-      }
-    </div>
-  `;
-}
-
-function attachUploadHandlers() {
-  const dropzone = document.getElementById('dropzone');
-  const input = document.getElementById('fileInput');
-  if (!dropzone || !input) return;
-
-  input.addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (file) uploadFile(file);
-  });
-
-  dropzone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropzone.classList.add('dragover');
-  });
-  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
-  dropzone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dropzone.classList.remove('dragover');
-    const file = e.dataTransfer?.files?.[0];
-    if (file) uploadFile(file);
-  });
-}
-
-async function uploadFile(file) {
-  const validExt = /\.(pdf|csv|xlsx|png|jpg|jpeg)$/i.test(file.name);
-  if (!validExt) {
-    toast('Unsupported format. Use PDF, CSV, XLSX, PNG, JPG, or JPEG.');
-    return;
-  }
-  if (file.size > 10 * 1024 * 1024) {
-    toast('File exceeds the 10 MB limit.');
-    return;
-  }
-
-  const wrap = document.getElementById('uploadProgressWrap');
-  const bar = document.getElementById('uploadProgressBar');
-  if (wrap && bar) {
-    wrap.hidden = false;
-    bar.style.width = '45%';
-  }
-
-  const fd = new FormData();
-  fd.append('file', file);
-
-  try {
-    const res = await fetch('/api/files/upload', { method: 'POST', body: fd });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Upload failed.');
-    if (bar) bar.style.width = '100%';
-    await refreshAllData();
-    renderWorkspace();
-    toast('File uploaded and analyzed');
-    if (data.file?.id) {
-      openFileReviewModal(data.file.id);
-    }
-  } catch (err) {
-    toast(err.message);
-  } finally {
-    if (wrap) setTimeout(() => (wrap.hidden = true), 500);
-  }
-}
-
-window.openFileReviewModal = function openFileReviewModal(fileId) {
-  const file = state.files.find((f) => f.id === fileId);
-  if (!file) return;
-
-  const items = Array.isArray(file.extracted_items) && file.extracted_items.length
-    ? file.extracted_items
-    : [{ service_name: '', amount: '', billing_date: todayISO(), cycle: 'Monthly', category: 'Software', method: 'Card', notes: `From ${file.original_name}` }];
-
-  const renderRow = (item, idx) => `
-    <tr class="extract-row" data-idx="${idx}">
-      <td><input type="checkbox" class="ext-check" ${item.service_name ? 'checked' : ''} style="width:auto;" /></td>
-      <td><input type="text" class="ext-name" value="${esc(item.service_name || '')}" placeholder="Service name" /></td>
-      <td><input type="number" step="0.01" min="0.01" class="ext-amount" value="${esc(item.amount || '')}" placeholder="0" /></td>
-      <td><input type="date" class="ext-date" value="${esc(item.billing_date || todayISO())}" /></td>
-      <td>
-        <select class="ext-cycle">
-          ${['Monthly', 'Quarterly', 'Yearly', 'Weekly'].map((c) => `<option ${item.cycle === c ? 'selected' : ''}>${c}</option>`).join('')}
-        </select>
-      </td>
-      <td><input type="text" class="ext-cat" value="${esc(item.category || 'Software')}" /></td>
-    </tr>
-  `;
-
-  document.getElementById('formArea').innerHTML = `
-    <h2 id="modalHeading">Confirm Extracted Details</h2>
-    <p class="muted">${esc(file.original_name)} — ${esc(file.extracted_summary)}</p>
-    <div class="field" style="margin-bottom: 12px;">
-      <label>Save checked items as:</label>
-      <select id="importTargetType">
-        <option value="subscription">Active Subscriptions</option>
-        <option value="payment">Recorded Payment History</option>
-      </select>
-    </div>
-    <div class="table-wrap">
-      <table class="table">
-        <thead>
-          <tr><th>Use</th><th>Service *</th><th>Amount (₹) *</th><th>Date</th><th>Cycle</th><th>Category</th></tr>
-        </thead>
-        <tbody id="extractRowsBody">
-          ${items.map(renderRow).join('')}
-        </tbody>
-      </table>
-    </div>
-    <div class="actions" style="margin-top: 16px;">
-      <button type="button" class="secondary" onclick="addExtractRow()">+ Add Row</button>
-      <button type="button" class="secondary" onclick="closeForm()">Cancel</button>
-      <button type="button" class="primary" onclick="confirmImport(${file.id})">Confirm &amp; Save</button>
-    </div>
-  `;
-  document.getElementById('modal').classList.add('show');
-};
-
-window.addExtractRow = function addExtractRow() {
-  const tbody = document.getElementById('extractRowsBody');
-  if (!tbody) return;
-  const idx = tbody.children.length;
-  const tr = document.createElement('tr');
-  tr.className = 'extract-row';
-  tr.dataset.idx = String(idx);
-  tr.innerHTML = `
-    <td><input type="checkbox" class="ext-check" checked style="width:auto;" /></td>
-    <td><input type="text" class="ext-name" placeholder="Service name" /></td>
-    <td><input type="number" step="0.01" min="0.01" class="ext-amount" placeholder="0" /></td>
-    <td><input type="date" class="ext-date" value="${todayISO()}" /></td>
-    <td><select class="ext-cycle"><option>Monthly</option><option>Quarterly</option><option>Yearly</option><option>Weekly</option></select></td>
-    <td><input type="text" class="ext-cat" value="Software" /></td>
-  `;
-  tbody.appendChild(tr);
-};
-
-window.confirmImport = async function confirmImport(fileId) {
-  const rows = [...document.querySelectorAll('#extractRowsBody .extract-row')];
-  const items = [];
-  for (const r of rows) {
-    if (!r.querySelector('.ext-check')?.checked) continue;
-    const service_name = r.querySelector('.ext-name')?.value.trim();
-    const amount = Number(r.querySelector('.ext-amount')?.value);
-    const billing_date = r.querySelector('.ext-date')?.value;
-    const cycle = r.querySelector('.ext-cycle')?.value;
-    const category = r.querySelector('.ext-cat')?.value.trim();
-    if (service_name && Number.isFinite(amount) && amount > 0) {
-      items.push({ service_name, amount, billing_date, cycle, category });
-    }
-  }
-  if (!items.length) {
-    toast('Check at least one row with a valid service name and positive amount.');
-    return;
-  }
-  const target_type = document.getElementById('importTargetType')?.value || 'subscription';
-  try {
-    const res = await api(`/api/files/${fileId}/confirm`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ target_type, items }),
-    });
-    closeForm();
-    await refreshAllData();
-    renderWorkspace();
-    toast(`Imported ${res.imported} ${res.target_type}(s) into SQLite`);
-  } catch (err) {
-    toast(err.message);
-  }
-};
-
-window.deleteUploadedFile = async function deleteUploadedFile(id) {
-  if (!confirm('Delete this uploaded file and its stored copy?')) return;
-  try {
-    await api(`/api/files/${id}`, { method: 'DELETE' });
-    await refreshAllData();
-    renderWorkspace();
-    toast('Uploaded file deleted');
-  } catch (err) {
-    toast(err.message);
-  }
-};
-
 function renderAgentsPage() {
   const agents = state.agents;
   if (!agents) return '<div class="panel empty">Loading agent insights...</div>';
 
   const list = [
-    { data: agents.monitoring, icon: 'bell-ring', badgeClass: agents.monitoring.status === 'Attention Needed' ? 'status-danger' : 'status-active' },
-    { data: agents.spending, icon: 'bar-chart-3', badgeClass: agents.spending.status === 'Over Target' ? 'status-warn' : 'status-active' },
-    { data: agents.recommendation, icon: 'piggy-bank', badgeClass: 'status-active' },
+    { key: 'monitoring', data: agents.monitoring, icon: 'bell-ring', badgeClass: agents.monitoring.status === 'Attention Needed' ? 'status-danger' : 'status-active' },
+    { key: 'spending', data: agents.spending, icon: 'bar-chart-3', badgeClass: agents.spending.status === 'Over Target' ? 'status-warn' : 'status-active' },
+    { key: 'recommendation', data: agents.recommendation, icon: 'piggy-bank', badgeClass: 'status-active' },
   ];
 
   return `
     <div class="agents-grid">
       ${list
         .map(
-          ({ data, icon, badgeClass }) => `
+          ({ key, data, icon, badgeClass }) => `
         <article class="agent-card">
           <div>
             <div class="agent-card-head">
@@ -957,11 +916,11 @@ function renderAgentsPage() {
             <p class="muted" style="margin: 0 0 12px;">${esc(data.role)}</p>
             <p style="font-weight: 700; margin: 0 0 12px;">${esc(data.headline)}</p>
             <ul class="agent-insight-list">
-              ${data.insights.slice(0, 3).map((i) => `<li>${esc(i)}</li>`).join('')}
+              ${(data.insights || []).slice(0, 3).map((i) => `<li>${esc(i)}</li>`).join('')}
             </ul>
           </div>
           <div class="actions" style="margin-top: 12px;">
-            <button type="button" class="secondary" onclick="viewAgentDetails('${data.id}')">View Details</button>
+            <button type="button" class="secondary" onclick="viewAgentDetails('${esc(data.id || key)}')">View Details</button>
           </div>
         </article>
       `
@@ -973,14 +932,59 @@ function renderAgentsPage() {
 
 window.viewAgentDetails = function viewAgentDetails(agentId) {
   const agent = state.agents?.[agentId];
-  if (!agent) return;
+  if (!agent) {
+    toast('Agent details are still loading. Please refresh.');
+    return;
+  }
+  const d = agent.details || {};
+  let structuredHtml = '';
+
+  if (agentId === 'monitoring') {
+    const overdue = d.overdue || [];
+    const dueToday = d.due_today || [];
+    const due3 = d.due_3_days || [];
+    const due7 = d.due_7_days || [];
+    structuredHtml = `
+      <div class="formgrid" style="margin-bottom: 14px;">
+        <div class="panel" style="margin-bottom: 0;"><small>Overdue</small><p class="tabular-nums">${overdue.length} subscription(s)</p></div>
+        <div class="panel" style="margin-bottom: 0;"><small>Due Today</small><p class="tabular-nums">${dueToday.length} subscription(s)</p></div>
+        <div class="panel" style="margin-bottom: 0;"><small>Next 3 Days</small><p class="tabular-nums">${due3.length} subscription(s)</p></div>
+        <div class="panel" style="margin-bottom: 0;"><small>Next 4–7 Days</small><p class="tabular-nums">${due7.length} subscription(s)</p></div>
+      </div>
+    `;
+  } else if (agentId === 'spending') {
+    const cats = d.categories || [];
+    structuredHtml = `
+      <div class="formgrid" style="margin-bottom: 14px;">
+        <div class="panel" style="margin-bottom: 0;"><small>Estimated Monthly</small><p class="tabular-nums">${rs(d.estimated_monthly_recurring)}</p></div>
+        <div class="panel" style="margin-bottom: 0;"><small>Estimated Yearly</small><p class="tabular-nums">${rs(d.estimated_yearly_recurring)}</p></div>
+        <div class="panel" style="margin-bottom: 0;"><small>Monthly Target</small><p class="tabular-nums">${rs(d.monthly_limit)}</p></div>
+        <div class="panel" style="margin-bottom: 0;"><small>Highest Plan</small><p>${esc(d.highest_subscription?.name || '—')}</p></div>
+      </div>
+      ${
+        cats.length
+          ? `<div class="panel"><h3>Category Breakdown</h3><div class="table-wrap"><table class="table"><thead><tr><th>Category</th><th class="num">Monthly Est.</th></tr></thead><tbody>${cats.map((c) => `<tr><td>${esc(c.category)}</td><td class="num">${rs(c.monthly_amount)}</td></tr>`).join('')}</tbody></table></div></div>`
+          : ''
+      }
+    `;
+  } else if (agentId === 'recommendation') {
+    const overlaps = d.overlapping_categories || [];
+    structuredHtml = `
+      <div class="formgrid" style="margin-bottom: 14px;">
+        <div class="panel" style="margin-bottom: 0;"><small>Category Overlaps</small><p class="tabular-nums">${overlaps.length}</p></div>
+        <div class="panel" style="margin-bottom: 0;"><small>Monthly-Billed Plans</small><p class="tabular-nums">${Number(d.monthly_billed_count || 0)}</p></div>
+      </div>
+    `;
+  }
+
   document.getElementById('formArea').innerHTML = `
     <h2 id="modalHeading">${esc(agent.name)}</h2>
     <p class="muted">${esc(agent.role)} · Status: ${esc(agent.status)}</p>
+    ${structuredHtml}
     <div class="panel">
       <h3>All Findings</h3>
       <ul class="agent-insight-list" style="margin-top: 10px;">
-        ${agent.insights.map((i) => `<li>${esc(i)}</li>`).join('')}
+        ${(agent.insights || []).map((i) => `<li>${esc(i)}</li>`).join('')}
       </ul>
     </div>
     <div class="actions">
@@ -1119,10 +1123,11 @@ async function renderAnalyticsView() {
     overdue_count: 0,
     recorded_payments_count: 0,
   };
+  const year = state.selectedYear || new Date().getFullYear();
 
   try {
     const [mRes, yRes, subRes, catRes] = await Promise.all([
-      api('/api/analytics/monthly'),
+      api(`/api/analytics/monthly?year=${year}`),
       api('/api/analytics/yearly'),
       api('/api/analytics/subscriptions'),
       api('/api/analytics/categories'),
@@ -1132,6 +1137,7 @@ async function renderAnalyticsView() {
     const yearly = yRes.yearly || [];
     const subscriptions = subRes.subscriptions || [];
     const categories = catRes.categories || [];
+    const totalMonthlyCat = categories.reduce((sum, c) => sum + Number(c.monthly_cost ?? c.monthly_amount ?? 0), 0);
 
     app.innerHTML = `
       <div class="stats">
@@ -1143,27 +1149,34 @@ async function renderAnalyticsView() {
 
       <div class="charts-grid">
         <div class="chart-card">
-          <h3>Monthly Spending (Actual Recorded Payments)</h3>
-          <small>Calculated strictly from logged payments in SQLite</small>
+          <div class="panel-head" style="margin-bottom: 4px;">
+            <div>
+              <h3>Monthly-wise Spending (${year})</h3>
+              <small>Scheduled recurring vs actual recorded payments per month</small>
+            </div>
+            <select style="width: auto; min-width: 96px;" onchange="stateYearAnalytics(this.value)" aria-label="Analytics year">
+              ${[year - 1, year, year + 1].map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </div>
           ${
             monthly.length
               ? '<div class="chart-box"><canvas id="chartMonthly"></canvas></div>'
-              : '<div class="chart-empty"><p>No actual payment history recorded yet. Mark a payment as paid or import a statement to populate monthly history.</p></div>'
+              : '<div class="chart-empty"><p>No monthly spending data available.</p></div>'
           }
         </div>
 
         <div class="chart-card">
-          <h3>Yearly Spending (Actual Recorded Payments)</h3>
-          <small>Aggregated by calendar year from payment history</small>
+          <h3>Yearly Spending Overview</h3>
+          <small>Estimated annual recurring vs actual recorded payments by year</small>
           ${
             yearly.length
               ? '<div class="chart-box"><canvas id="chartYearly"></canvas></div>'
-              : '<div class="chart-empty"><p>No yearly payment history recorded yet. Actual transactions will appear here once logged.</p></div>'
+              : '<div class="chart-empty"><p>No yearly spending data available.</p></div>'
           }
         </div>
 
         <div class="chart-card">
-          <h3>Subscription-wise Breakdown (Monthly Estimate)</h3>
+          <h3>Subscription-wise Breakdown (Monthly)</h3>
           <small>Normalized monthly equivalent per active service</small>
           ${
             subscriptions.length
@@ -1173,21 +1186,55 @@ async function renderAnalyticsView() {
         </div>
 
         <div class="chart-card">
-          <h3>Category-wise Breakdown (Monthly Estimate)</h3>
-          <small>Recurring spend grouped by category</small>
+          <h3>Category-wise Breakdown</h3>
+          <small>Recurring monthly &amp; yearly spend grouped by category</small>
           ${
             categories.length
-              ? '<div class="chart-box"><canvas id="chartCategories"></canvas></div>'
+              ? `<div class="chart-box"><canvas id="chartCategories"></canvas></div>
+                 <div class="analytics-mini-table table-wrap">
+                   <table class="table">
+                     <thead><tr><th>Category</th><th class="num">Plans</th><th class="num">Monthly</th><th class="num">Share</th></tr></thead>
+                     <tbody>
+                       ${categories
+                         .map((c) => {
+                           const mCost = Number(c.monthly_cost ?? c.monthly_amount ?? 0);
+                           const pct = totalMonthlyCat > 0 ? Math.round((mCost / totalMonthlyCat) * 100) : 0;
+                           return `<tr><td><b>${esc(c.category)}</b></td><td class="num">${c.count || 1}</td><td class="num">${rs(mCost)}</td><td class="num">${pct}%</td></tr>`;
+                         })
+                         .join('')}
+                     </tbody>
+                   </table>
+                 </div>`
               : '<div class="chart-empty"><p>No category spending data available yet.</p></div>'
           }
         </div>
 
         <div class="chart-card chart-wide">
-          <h3>Monthly vs Yearly Recurring Comparison (Estimated)</h3>
-          <small>Compares normalized monthly cost against annualized cost per active subscription</small>
+          <h3>Monthly vs Yearly Recurring Comparison</h3>
+          <small>Side-by-side comparison of monthly recurring cost vs annualized 12-month cost per subscription</small>
           ${
             subscriptions.length
-              ? '<div class="chart-box"><canvas id="chartComparison"></canvas></div>'
+              ? `<div class="chart-box"><canvas id="chartComparison"></canvas></div>
+                 <div class="analytics-mini-table table-wrap">
+                   <table class="table">
+                     <thead><tr><th>Subscription</th><th>Category</th><th>Cycle</th><th class="num">Monthly Cost</th><th class="num">Yearly Cost</th></tr></thead>
+                     <tbody>
+                       ${subscriptions
+                         .map(
+                           (sub) => `
+                         <tr>
+                           <td><b>${esc(sub.name)}</b></td>
+                           <td>${esc(sub.category)}</td>
+                           <td>${esc(sub.cycle)}</td>
+                           <td class="num">${rs(sub.monthly_cost ?? sub.monthly_amount ?? 0)}</td>
+                           <td class="num">${rs(sub.yearly_cost ?? sub.yearly_amount ?? 0)}</td>
+                         </tr>
+                       `
+                         )
+                         .join('')}
+                     </tbody>
+                   </table>
+                 </div>`
               : '<div class="chart-empty"><p>Add active subscriptions to compare monthly and yearly projections.</p></div>'
           }
         </div>
@@ -1199,6 +1246,11 @@ async function renderAnalyticsView() {
     app.innerHTML = `<div class="panel empty">Failed to load analytics: ${esc(err.message)}</div>`;
   }
 }
+
+window.stateYearAnalytics = function stateYearAnalytics(yr) {
+  state.selectedYear = Number(yr) || new Date().getFullYear();
+  renderAnalyticsView();
+};
 
 function renderCancelledPage() {
   const list = state.subscriptions.filter((s) => s.status !== 'Active');
@@ -1270,9 +1322,6 @@ function renderWorkspace() {
     app.innerHTML = renderUpcomingPage();
   } else if (state.page === 'Payment History') {
     app.innerHTML = renderPaymentHistoryPage();
-  } else if (state.page === 'File Uploads') {
-    app.innerHTML = renderFilesPage();
-    attachUploadHandlers();
   } else if (state.page === 'AI Agents') {
     app.innerHTML = renderAgentsPage();
   } else if (state.page === 'AI Chatbot') {
@@ -1454,12 +1503,12 @@ window.showDetails = function showDetails(id) {
   document.getElementById('modal').classList.add('show');
 };
 
-window.markPaid = async function markPaid(id) {
+window.markPaid = async function markPaid(id, paymentDateOverride = null) {
   try {
     const res = await api(`/api/subscriptions/${id}/mark-paid`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ payment_date: todayISO() }),
+      body: JSON.stringify({ payment_date: paymentDateOverride || todayISO() }),
     });
     await refreshAllData();
     renderWorkspace();

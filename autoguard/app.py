@@ -366,19 +366,76 @@ def api_analytics_summary():
     })
 
 
+MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _is_scheduled_in_month(sub: dict, year: int, month_idx: int) -> bool:
+    target_ym = f"{year}-{month_idx + 1:02d}"
+    start_ym = str(sub.get("start_date", ""))[:7]
+    if start_ym and target_ym < start_ym:
+        return False
+    cycle = sub.get("cycle", "Monthly")
+    due = str(sub.get("next_payment_date", ""))
+    if cycle == "Yearly":
+        due_month = int(due[5:7]) - 1 if len(due) >= 7 and due[5:7].isdigit() else 0
+        return due_month == month_idx
+    if cycle == "Quarterly":
+        due_year = int(due[:4]) if len(due) >= 4 and due[:4].isdigit() else year
+        due_month = (int(due[5:7]) - 1) if len(due) >= 7 and due[5:7].isdigit() else 0
+        diff = (year - due_year) * 12 + (month_idx - due_month)
+        return (diff % 3) == 0
+    return True
+
+
 @app.route("/api/analytics/monthly", methods=["GET"])
 def api_analytics_monthly():
+    try:
+        year = int(request.args.get("year") or date.today().year)
+    except ValueError:
+        year = date.today().year
+    if year < 2020 or year > 2035:
+        year = date.today().year
+
     conn = get_connection()
     try:
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT substr(payment_date, 1, 7) AS month, SUM(amount) AS total, COUNT(*) AS count FROM payments WHERE status != 'Cancelled' GROUP BY substr(payment_date, 1, 7) ORDER BY month ASC"
+                "SELECT substr(payment_date, 1, 7) AS month, SUM(amount) AS total, COUNT(*) AS count FROM payments WHERE status != 'Cancelled' AND substr(payment_date, 1, 4) = ? GROUP BY substr(payment_date, 1, 7)",
+                (str(year),),
             ).fetchall()
         ]
     finally:
         conn.close()
-    return jsonify({"monthly": rows, "is_actual_history": True})
+
+    pay_map = {r["month"]: r for r in rows}
+    active = fetch_subscriptions(status_filter="Active")
+    monthly = []
+    for idx, label in enumerate(MONTH_SHORT):
+        ym = f"{year}-{idx + 1:02d}"
+        paid = pay_map.get(ym, {})
+        est = 0.0
+        for sub in active:
+            if not _is_scheduled_in_month(sub, year, idx):
+                continue
+            amt = float(sub["amount"])
+            if sub["cycle"] == "Weekly":
+                est += (amt * 52.0) / 12.0
+            elif sub["cycle"] == "Custom":
+                est += (amt * 30.4375) / max(1, int(sub.get("custom_days") or 30))
+            else:
+                est += amt
+        actual = round(float(paid.get("total") or 0.0), 2)
+        monthly.append({
+            "month": ym,
+            "label": f"{label} {year}",
+            "short_label": label,
+            "total": actual,
+            "actual_total": actual,
+            "estimated_total": round(est, 2),
+            "count": int(paid.get("count") or 0),
+        })
+    return jsonify({"year": year, "monthly": monthly})
 
 
 @app.route("/api/analytics/yearly", methods=["GET"])
@@ -393,7 +450,31 @@ def api_analytics_yearly():
         ]
     finally:
         conn.close()
-    return jsonify({"yearly": rows, "is_actual_history": True})
+
+    current_year = str(date.today().year)
+    active = fetch_subscriptions(status_filter="Active")
+    annual_est = round(sum(float(s["yearly_cost"]) for s in active), 2)
+    year_map = {}
+    for r in rows:
+        y = r["year"]
+        act = round(float(r["total"] or 0.0), 2)
+        year_map[y] = {
+            "year": y,
+            "total": act,
+            "actual_total": act,
+            "estimated_total": annual_est if y == current_year else 0.0,
+            "count": int(r["count"] or 0),
+        }
+    if current_year not in year_map:
+        year_map[current_year] = {
+            "year": current_year,
+            "total": 0.0,
+            "actual_total": 0.0,
+            "estimated_total": annual_est,
+            "count": 0,
+        }
+    yearly = sorted(year_map.values(), key=lambda x: x["year"])
+    return jsonify({"yearly": yearly})
 
 
 @app.route("/api/analytics/subscriptions", methods=["GET"])

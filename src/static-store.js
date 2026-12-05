@@ -1,4 +1,5 @@
 const STORE_KEY = 'autoguard_static_store_v1';
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function isoToday() {
   const d = new Date();
@@ -45,11 +46,27 @@ function yearlyEq(amount, cycle, customDays) {
   return a * 12;
 }
 
+function isScheduledInMonth(sub, year, monthIndex) {
+  const targetYM = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  const startYM = String(sub.start_date || '').slice(0, 7);
+  if (startYM && targetYM < startYM) return false;
+  if (sub.cycle === 'Yearly') {
+    const dueMonth = Number(String(sub.next_payment_date || '').slice(5, 7)) - 1;
+    return dueMonth === monthIndex;
+  }
+  if (sub.cycle === 'Quarterly') {
+    const dueYear = Number(String(sub.next_payment_date || '').slice(0, 4)) || year;
+    const dueMonth = (Number(String(sub.next_payment_date || '').slice(5, 7)) || 1) - 1;
+    const diff = (year - dueYear) * 12 + (monthIndex - dueMonth);
+    return ((diff % 3) + 3) % 3 === 0;
+  }
+  return true;
+}
+
 function initialStore() {
   return {
     nextId: 8,
     nextPayId: 1,
-    nextFileId: 1,
     subscriptions: [
       { id: 1, name: 'Netflix', logo: 'N', plan: 'Standard HD', amount: 649, cycle: 'Monthly', custom_days: null, category: 'Entertainment', start_date: shiftDays(-120), next_payment_date: shiftDays(5), method: 'Card', reminder_days: 3, status: 'Active', notes: '', cancelled_on: null, reminder_read_for_date: null },
       { id: 2, name: 'Spotify', logo: 'S', plan: 'Individual', amount: 119, cycle: 'Monthly', custom_days: null, category: 'Music', start_date: shiftDays(-90), next_payment_date: shiftDays(2), method: 'UPI', reminder_days: 3, status: 'Active', notes: '', cancelled_on: null, reminder_read_for_date: null },
@@ -60,7 +77,6 @@ function initialStore() {
       { id: 7, name: 'ChatGPT', logo: 'AI', plan: 'Plus', amount: 1999, cycle: 'Monthly', custom_days: null, category: 'AI & Productivity', start_date: shiftDays(-30), next_payment_date: shiftDays(-1), method: 'Card', reminder_days: 3, status: 'Active', notes: '', cancelled_on: null, reminder_read_for_date: null },
     ],
     payments: [],
-    files: [],
     settings: { monthly_limit: '5000' },
   };
 }
@@ -108,7 +124,8 @@ function rs(n) {
 export async function staticApiFallback(url, options = {}) {
   const store = readStore();
   const method = String(options.method || 'GET').toUpperCase();
-  const path = url.split('?')[0];
+  const [path, queryStr] = url.split('?');
+  const params = new URLSearchParams(queryStr || '');
   const body = typeof options.body === 'string' ? JSON.parse(options.body || '{}') : {};
 
   if (path === '/api/subscriptions' && method === 'GET') {
@@ -145,9 +162,12 @@ export async function staticApiFallback(url, options = {}) {
     const idx = store.subscriptions.findIndex((s) => s.id === id);
     if (idx < 0) throw new Error('Subscription not found.');
     if (method === 'PUT') {
-      store.subscriptions[idx] = { ...store.subscriptions[idx], ...body };
+      const updated = { ...store.subscriptions[idx], ...body };
+      if (body.status === 'Cancelled' && !updated.cancelled_on) updated.cancelled_on = isoToday();
+      if (body.status === 'Active') updated.cancelled_on = null;
+      store.subscriptions[idx] = updated;
       writeStore(store);
-      return { subscription: decorateSub(store.subscriptions[idx]) };
+      return { subscription: decorateSub(updated) };
     }
     if (method === 'DELETE') {
       store.subscriptions.splice(idx, 1);
@@ -161,17 +181,19 @@ export async function staticApiFallback(url, options = {}) {
     const id = Number(paidMatch[1]);
     const sub = store.subscriptions.find((s) => s.id === id);
     if (!sub) throw new Error('Subscription not found.');
+    const paidDate = typeof body.payment_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.payment_date) ? body.payment_date : isoToday();
     store.payments.unshift({
       id: store.nextPayId++,
       subscription_id: sub.id,
       service_name: sub.name,
       amount: sub.amount,
-      payment_date: isoToday(),
+      payment_date: paidDate,
       method: sub.method,
       status: 'Paid',
-      notes: 'Marked paid',
+      notes: body.notes || `${sub.cycle} payment recorded`,
     });
-    sub.next_payment_date = advanceDate(sub.next_payment_date, sub.cycle, sub.custom_days);
+    const base = sub.next_payment_date >= paidDate ? sub.next_payment_date : paidDate;
+    sub.next_payment_date = advanceDate(base, sub.cycle, sub.custom_days);
     writeStore(store);
     return { next_payment_date: sub.next_payment_date };
   }
@@ -207,10 +229,6 @@ export async function staticApiFallback(url, options = {}) {
     return { payment: p };
   }
 
-  if (path === '/api/files' && method === 'GET') {
-    return { files: store.files };
-  }
-
   if (path === '/api/settings' && method === 'GET') {
     return { settings: store.settings };
   }
@@ -235,6 +253,7 @@ export async function staticApiFallback(url, options = {}) {
   if (path === '/api/analytics/summary') {
     const monthly = active.reduce((a, s) => a + s.monthly_cost, 0);
     const annual = active.reduce((a, s) => a + s.yearly_cost, 0);
+    const paidTotal = store.payments.filter((p) => p.status !== 'Cancelled').reduce((a, p) => a + Number(p.amount || 0), 0);
     return {
       total_active: active.length,
       monthly_recurring_estimate: Math.round(monthly),
@@ -242,72 +261,180 @@ export async function staticApiFallback(url, options = {}) {
       due_soon_count: active.filter((s) => s.days_left >= 0 && s.days_left <= 7).length,
       overdue_count: active.filter((s) => s.days_left < 0).length,
       recorded_payments_count: store.payments.length,
+      recorded_payments_total: Math.round(paidTotal),
     };
   }
 
   if (path === '/api/analytics/monthly') {
-    const map = new Map();
+    const reqYear = Number(params.get('year')) || new Date().getFullYear();
+    const payMap = new Map();
     for (const p of store.payments) {
+      if (p.status === 'Cancelled') continue;
       const m = String(p.payment_date || '').slice(0, 7);
-      if (m) map.set(m, (map.get(m) || 0) + Number(p.amount || 0));
+      if (m.startsWith(`${reqYear}-`)) payMap.set(m, (payMap.get(m) || 0) + Number(p.amount || 0));
     }
-    return { monthly: [...map.entries()].map(([month, total]) => ({ month, total })) };
+    const monthly = MONTH_SHORT.map((label, idx) => {
+      const ym = `${reqYear}-${String(idx + 1).padStart(2, '0')}`;
+      const actualTotal = Number((payMap.get(ym) || 0).toFixed(2));
+      const estimatedTotal = active.reduce((sum, s) => {
+        if (!isScheduledInMonth(s, reqYear, idx)) return sum;
+        if (s.cycle === 'Weekly') return sum + (s.amount * 52) / 12;
+        if (s.cycle === 'Custom') return sum + (s.amount * 30.4375) / Math.max(1, Number(s.custom_days) || 30);
+        return sum + s.amount;
+      }, 0);
+      return {
+        month: ym,
+        label: `${label} ${reqYear}`,
+        short_label: label,
+        total: actualTotal,
+        actual_total: actualTotal,
+        estimated_total: Number(estimatedTotal.toFixed(2)),
+      };
+    });
+    return { year: reqYear, monthly };
   }
 
   if (path === '/api/analytics/yearly') {
+    const currentYear = String(new Date().getFullYear());
+    const annualEstimate = Number(active.reduce((a, s) => a + s.yearly_cost, 0).toFixed(2));
     const map = new Map();
     for (const p of store.payments) {
+      if (p.status === 'Cancelled') continue;
       const y = String(p.payment_date || '').slice(0, 4);
       if (y) map.set(y, (map.get(y) || 0) + Number(p.amount || 0));
     }
-    return { yearly: [...map.entries()].map(([year, total]) => ({ year, total })) };
+    if (!map.has(currentYear)) map.set(currentYear, 0);
+    const yearly = [...map.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([year, actual]) => ({
+        year,
+        total: Number(actual.toFixed(2)),
+        actual_total: Number(actual.toFixed(2)),
+        estimated_total: year === currentYear ? annualEstimate : 0,
+      }));
+    return { yearly };
   }
 
   if (path === '/api/analytics/subscriptions') {
-    return { subscriptions: active.map((s) => ({ name: s.name, monthly_amount: s.monthly_cost, yearly_amount: s.yearly_cost })) };
+    return {
+      subscriptions: [...active]
+        .sort((a, b) => b.monthly_cost - a.monthly_cost)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          category: s.category,
+          cycle: s.cycle,
+          amount: s.amount,
+          monthly_cost: s.monthly_cost,
+          yearly_cost: s.yearly_cost,
+        })),
+    };
   }
 
   if (path === '/api/analytics/categories') {
     const map = new Map();
-    for (const s of active) map.set(s.category, (map.get(s.category) || 0) + s.monthly_cost);
-    return { categories: [...map.entries()].map(([category, monthly_amount]) => ({ category, monthly_amount: Number(monthly_amount.toFixed(2)) })) };
+    for (const s of active) {
+      const cur = map.get(s.category) || { category: s.category, monthly_cost: 0, yearly_cost: 0, count: 0 };
+      cur.monthly_cost += s.monthly_cost;
+      cur.yearly_cost += s.yearly_cost;
+      cur.count += 1;
+      map.set(s.category, cur);
+    }
+    return {
+      categories: [...map.values()]
+        .map((c) => ({
+          ...c,
+          monthly_cost: Number(c.monthly_cost.toFixed(2)),
+          yearly_cost: Number(c.yearly_cost.toFixed(2)),
+        }))
+        .sort((a, b) => b.monthly_cost - a.monthly_cost),
+    };
   }
 
   if (path === '/api/agents') {
     const monthly = active.reduce((a, s) => a + s.monthly_cost, 0);
+    const yearly = active.reduce((a, s) => a + s.yearly_cost, 0);
     const overdue = active.filter((s) => s.days_left < 0);
-    const soon = active.filter((s) => s.days_left >= 0 && s.days_left <= 7);
-    const highest = [...active].sort((a, b) => b.monthly_cost - a.monthly_cost)[0];
+    const dueToday = active.filter((s) => s.days_left === 0);
+    const due3 = active.filter((s) => s.days_left > 0 && s.days_left <= 3);
+    const due7 = active.filter((s) => s.days_left > 3 && s.days_left <= 7);
+    const highest = [...active].sort((a, b) => b.monthly_cost - a.monthly_cost)[0] || null;
+    const catMap = new Map();
+    for (const s of active) catMap.set(s.category, (catMap.get(s.category) || 0) + s.monthly_cost);
+    const categories = [...catMap.entries()].map(([category, monthly_amount]) => ({ category, monthly_amount: Number(monthly_amount.toFixed(2)) })).sort((a, b) => b.monthly_amount - a.monthly_amount);
+    const limit = Number(store.settings.monthly_limit || 5000);
+    const monthlyBilled = active.filter((s) => s.cycle === 'Monthly');
+    const overlapMap = new Map();
+    for (const s of active) {
+      const arr = overlapMap.get(s.category) || [];
+      arr.push(s);
+      overlapMap.set(s.category, arr);
+    }
+    const overlaps = [...overlapMap.entries()].filter(([, arr]) => arr.length > 1);
+
     return {
       agents: {
         monitoring: {
+          id: 'monitoring',
           name: 'Subscription Monitoring Agent',
           role: 'Renewal Dates & Overdue Tracking',
-          status: overdue.length ? 'Attention Needed' : soon.length ? 'Upcoming Renewals' : 'All Clear',
-          headline: overdue.length ? `${overdue.length} overdue payment(s)` : `${soon.length} upcoming within 7 days`,
-          summary: overdue[0] ? `${overdue[0].name} (${rs(overdue[0].amount)}) is overdue.` : `Tracking ${active.length} active subscriptions.`,
-          insights: active.slice(0, 4).map((s) => `${s.name}: ${rs(s.amount)} due ${s.next_payment_date}`),
+          status: overdue.length ? 'Attention Needed' : dueToday.length + due3.length ? 'Upcoming Renewals' : 'All Clear',
+          headline: overdue.length ? `${overdue.length} overdue payment(s) detected` : `${dueToday.length + due3.length + due7.length} upcoming within 7 days`,
+          summary: overdue[0] ? `${overdue[0].name} (${rs(overdue[0].amount)}) is overdue by ${Math.abs(overdue[0].days_left)} day(s).` : `Tracking ${active.length} active subscriptions.`,
+          insights: [
+            ...overdue.map((s) => `${s.name} (${rs(s.amount)}) is overdue by ${Math.abs(s.days_left)} day(s) (was due ${s.next_payment_date}).`),
+            ...dueToday.map((s) => `${s.name} (${rs(s.amount)}) is due today (${s.next_payment_date}).`),
+            ...due3.map((s) => `${s.name} (${rs(s.amount)}) is due in ${s.days_left} day(s) (${s.next_payment_date}).`),
+            ...(due7.length ? [`${due7.length} subscription(s) renew in 4–7 days: ${due7.map((s) => `${s.name} (${s.days_left}d)`).join(', ')}.`] : []),
+          ],
+          details: {
+            active_count: active.length,
+            overdue,
+            due_today: dueToday,
+            due_3_days: due3,
+            due_7_days: due7,
+            as_of: isoToday(),
+          },
         },
         spending: {
+          id: 'spending',
           name: 'Spending Analysis Agent',
           role: 'Monthly & Category Breakdown',
-          status: 'Active Analysis',
+          status: monthly > limit ? 'Over Target' : 'Active Analysis',
           headline: `${rs(monthly)} / month estimated`,
           summary: highest ? `Highest recurring plan is ${highest.name} (${rs(highest.monthly_cost)}/mo).` : 'No active plans.',
           insights: [
-            `Estimated monthly spend: ${rs(monthly)} across ${active.length} active subscriptions.`,
-            `Monthly target limit: ${rs(store.settings.monthly_limit || 5000)}.`,
+            `Estimated monthly spend is ${rs(monthly)} (${rs(yearly)}/year projected) across ${active.length} active subscription(s).`,
+            ...(highest ? [`Highest-cost plan: ${highest.name} at ${rs(highest.monthly_cost)}/month.`] : []),
+            ...(categories[0] ? [`Top category: ${categories[0].category} at ${rs(categories[0].monthly_amount)}/month.`] : []),
+            `Budget usage: ${Math.round((monthly / Math.max(1, limit)) * 100)}% of your ${rs(limit)} target.`,
           ],
+          details: {
+            estimated_monthly_recurring: Number(monthly.toFixed(2)),
+            estimated_yearly_recurring: Number(yearly.toFixed(2)),
+            monthly_limit: limit,
+            highest_subscription: highest ? { name: highest.name, monthly_cost: highest.monthly_cost, amount: highest.amount, cycle: highest.cycle } : null,
+            categories,
+          },
         },
         recommendation: {
+          id: 'recommendation',
           name: 'Financial Recommendation Agent',
           role: 'Optimization & Savings Opportunities',
           status: 'Suggestions Ready',
-          headline: `${active.filter((s) => s.cycle === 'Monthly').length} monthly plans reviewable`,
-          summary: 'Consider switching high-frequency monthly services to annual billing where discounts exist.',
+          headline: `${monthlyBilled.length} monthly plans reviewable`,
+          summary: overlaps.length
+            ? `${overlaps.length} category overlap(s) detected (${overlaps.map(([cat]) => cat).join(', ')}).`
+            : 'Consider switching high-frequency monthly services to annual billing where discounts exist.',
           insights: [
-            highest ? `Review ${highest.name} (${rs(highest.amount)}/${highest.cycle}) if usage has dropped.` : 'Add subscriptions to inspect savings.',
+            ...overlaps.map(([cat, list]) => `Overlap in ${cat}: ${list.map((s) => `${s.name} (${rs(s.monthly_cost)}/mo)`).join(' & ')}.`),
+            ...(highest ? [`Review ${highest.name} (${rs(highest.amount)}/${highest.cycle}) if usage has dropped.`] : ['Add subscriptions to inspect savings.']),
+            ...(monthlyBilled.length ? [`${monthlyBilled.length} active plan(s) bill monthly—check annual discounts to reduce recurring spend.`] : []),
           ],
+          details: {
+            overlapping_categories: overlaps.map(([cat, list]) => ({ category: cat, services: list.map((s) => s.name) })),
+            monthly_billed_count: monthlyBilled.length,
+          },
         },
       },
     };

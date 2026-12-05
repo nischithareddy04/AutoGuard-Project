@@ -354,17 +354,63 @@ app.get('/api/analytics/summary', (_req: Request, res: Response) => {
   });
 });
 
-app.get('/api/analytics/monthly', (_req: Request, res: Response) => {
-  const rows = db
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function isScheduledInMonth(sub: SubscriptionRow, year: number, monthIndex: number): boolean {
+  const targetYM = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  const startYM = String(sub.start_date || '').slice(0, 7);
+  if (startYM && targetYM < startYM) return false;
+  if (sub.cycle === 'Yearly') {
+    const dueMonth = Number(String(sub.next_payment_date || '').slice(5, 7)) - 1;
+    return dueMonth === monthIndex;
+  }
+  if (sub.cycle === 'Quarterly') {
+    const dueYear = Number(String(sub.next_payment_date || '').slice(0, 4)) || year;
+    const dueMonth = (Number(String(sub.next_payment_date || '').slice(5, 7)) || 1) - 1;
+    const diff = (year - dueYear) * 12 + (monthIndex - dueMonth);
+    return ((diff % 3) + 3) % 3 === 0;
+  }
+  return true;
+}
+
+app.get('/api/analytics/monthly', (req: Request, res: Response) => {
+  const yearParam = Number(req.query.year);
+  const year = Number.isInteger(yearParam) && yearParam >= 2020 && yearParam <= 2035 ? yearParam : new Date().getFullYear();
+
+  const paymentRows = db
     .prepare(
       `SELECT substr(payment_date, 1, 7) AS month, SUM(amount) AS total, COUNT(*) AS count
        FROM payments
-       WHERE status != 'Cancelled'
-       GROUP BY substr(payment_date, 1, 7)
-       ORDER BY month ASC`
+       WHERE status != 'Cancelled' AND substr(payment_date, 1, 4) = ?
+       GROUP BY substr(payment_date, 1, 7)`
     )
-    .all();
-  res.json({ monthly: rows, is_actual_history: true });
+    .all(String(year)) as { month: string; total: number; count: number }[];
+
+  const payMap = new Map(paymentRows.map((r) => [r.month, r]));
+  const active = getSubscriptions({ status: 'Active' });
+
+  const monthly = MONTH_SHORT.map((label, idx) => {
+    const ym = `${year}-${String(idx + 1).padStart(2, '0')}`;
+    const paid = payMap.get(ym);
+    const estimatedTotal = active.reduce((sum, sub) => {
+      if (!isScheduledInMonth(sub, year, idx)) return sum;
+      if (sub.cycle === 'Weekly') return sum + (sub.amount * 52) / 12;
+      if (sub.cycle === 'Custom') return sum + (sub.amount * 30.4375) / Math.max(1, Number(sub.custom_days) || 30);
+      return sum + sub.amount;
+    }, 0);
+    const actualTotal = Number(paid?.total || 0);
+    return {
+      month: ym,
+      label: `${label} ${year}`,
+      short_label: label,
+      total: Number(actualTotal.toFixed(2)),
+      actual_total: Number(actualTotal.toFixed(2)),
+      estimated_total: Number(estimatedTotal.toFixed(2)),
+      count: Number(paid?.count || 0),
+    };
+  });
+
+  res.json({ year, monthly });
 });
 
 app.get('/api/analytics/yearly', (_req: Request, res: Response) => {
@@ -376,8 +422,34 @@ app.get('/api/analytics/yearly', (_req: Request, res: Response) => {
        GROUP BY substr(payment_date, 1, 4)
        ORDER BY year ASC`
     )
-    .all();
-  res.json({ yearly: rows, is_actual_history: true });
+    .all() as { year: string; total: number; count: number }[];
+
+  const currentYear = String(new Date().getFullYear());
+  const active = getSubscriptions({ status: 'Active' });
+  const annualEstimate = Number(active.reduce((sum, s) => sum + s.yearly_cost, 0).toFixed(2));
+
+  const yearMap = new Map<string, { year: string; total: number; actual_total: number; estimated_total: number; count: number }>();
+  for (const r of rows) {
+    yearMap.set(r.year, {
+      year: r.year,
+      total: Number(Number(r.total || 0).toFixed(2)),
+      actual_total: Number(Number(r.total || 0).toFixed(2)),
+      estimated_total: r.year === currentYear ? annualEstimate : 0,
+      count: Number(r.count || 0),
+    });
+  }
+  if (!yearMap.has(currentYear)) {
+    yearMap.set(currentYear, {
+      year: currentYear,
+      total: 0,
+      actual_total: 0,
+      estimated_total: annualEstimate,
+      count: 0,
+    });
+  }
+
+  const yearly = [...yearMap.values()].sort((a, b) => a.year.localeCompare(b.year));
+  res.json({ yearly });
 });
 
 app.get('/api/analytics/subscriptions', (_req: Request, res: Response) => {

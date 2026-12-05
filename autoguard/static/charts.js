@@ -29,20 +29,27 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
   const colors = themeColors();
   const baseFont = { family: "'Plus Jakarta Sans', Arial, sans-serif", size: 12 };
 
-  // 1. Monthly Spending (actual recorded payments)
   const monthlyCanvas = document.getElementById('chartMonthly');
   if (monthlyCanvas && monthly.length > 0) {
     activeCharts.push(
       new Chart(monthlyCanvas, {
         type: 'bar',
         data: {
-          labels: monthly.map((m) => m.month),
+          labels: monthly.map((m) => m.short_label || m.month),
           datasets: [
             {
-              label: 'Actual Recorded Spend (₹)',
-              data: monthly.map((m) => Number(m.total || 0)),
+              label: 'Scheduled / Estimated (₹)',
+              data: monthly.map((m) => Number(m.estimated_total ?? m.total ?? 0)),
               backgroundColor: 'rgba(139, 92, 246, 0.78)',
               borderColor: '#c4a5fd',
+              borderWidth: 1,
+              borderRadius: 6,
+            },
+            {
+              label: 'Actual Paid (₹)',
+              data: monthly.map((m) => Number(m.actual_total ?? m.total ?? 0)),
+              backgroundColor: 'rgba(34, 197, 94, 0.8)',
+              borderColor: '#4ade80',
               borderWidth: 1,
               borderRadius: 6,
             },
@@ -61,7 +68,6 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
     );
   }
 
-  // 2. Yearly Spending (actual recorded payments)
   const yearlyCanvas = document.getElementById('chartYearly');
   if (yearlyCanvas && yearly.length > 0) {
     activeCharts.push(
@@ -71,10 +77,18 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
           labels: yearly.map((y) => y.year),
           datasets: [
             {
-              label: 'Actual Annual Spend (₹)',
-              data: yearly.map((y) => Number(y.total || 0)),
+              label: 'Estimated Annual Spend (₹)',
+              data: yearly.map((y) => Number(y.estimated_total ?? 0)),
               backgroundColor: 'rgba(236, 72, 153, 0.78)',
               borderColor: '#f472b6',
+              borderWidth: 1,
+              borderRadius: 6,
+            },
+            {
+              label: 'Actual Recorded Paid (₹)',
+              data: yearly.map((y) => Number(y.actual_total ?? y.total ?? 0)),
+              backgroundColor: 'rgba(56, 189, 248, 0.82)',
+              borderColor: '#7dd3fc',
               borderWidth: 1,
               borderRadius: 6,
             },
@@ -93,7 +107,6 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
     );
   }
 
-  // 3. Subscription-wise Breakdown (estimated monthly equivalent)
   const subCanvas = document.getElementById('chartSubscriptions');
   if (subCanvas && subscriptions.length > 0) {
     activeCharts.push(
@@ -104,7 +117,7 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
           datasets: [
             {
               label: 'Estimated Monthly Cost (₹)',
-              data: subscriptions.map((s) => Number(s.monthly_cost || 0)),
+              data: subscriptions.map((s) => Number(s.monthly_cost ?? s.monthly_amount ?? 0)),
               backgroundColor: subscriptions.map((_, i) => PALETTE[i % PALETTE.length]),
               borderRadius: 6,
             },
@@ -124,7 +137,6 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
     );
   }
 
-  // 4. Category-wise Breakdown
   const catCanvas = document.getElementById('chartCategories');
   if (catCanvas && categories.length > 0) {
     activeCharts.push(
@@ -134,7 +146,7 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
           labels: categories.map((c) => c.category),
           datasets: [
             {
-              data: categories.map((c) => Number(c.monthly_cost || 0)),
+              data: categories.map((c) => Number(c.monthly_cost ?? c.monthly_amount ?? 0)),
               backgroundColor: categories.map((_, i) => PALETTE[i % PALETTE.length]),
               borderWidth: 0,
             },
@@ -154,7 +166,6 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
     );
   }
 
-  // 5. Monthly vs Yearly Comparison (Estimated)
   const compCanvas = document.getElementById('chartComparison');
   if (compCanvas && subscriptions.length > 0) {
     activeCharts.push(
@@ -164,16 +175,18 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
           labels: subscriptions.map((s) => s.name),
           datasets: [
             {
-              label: 'Monthly Recurring Estimate (₹)',
-              data: subscriptions.map((s) => Number(s.monthly_cost || 0)),
+              label: 'Monthly Recurring (₹/mo)',
+              data: subscriptions.map((s) => Number(s.monthly_cost ?? s.monthly_amount ?? 0)),
               backgroundColor: 'rgba(249, 115, 22, 0.85)',
               borderRadius: 5,
+              yAxisID: 'yMonthly',
             },
             {
-              label: 'Annualized Estimate (₹)',
-              data: subscriptions.map((s) => Number(s.yearly_cost || 0)),
+              label: 'Yearly Recurring (₹/yr)',
+              data: subscriptions.map((s) => Number(s.yearly_cost ?? s.yearly_amount ?? 0)),
               backgroundColor: 'rgba(139, 92, 246, 0.85)',
               borderRadius: 5,
+              yAxisID: 'yYearly',
             },
           ],
         },
@@ -185,7 +198,22 @@ export function renderAnalyticsCharts({ monthly, yearly, subscriptions, categori
           },
           scales: {
             x: { ticks: { color: colors.muted }, grid: { color: colors.grid } },
-            y: { ticks: { color: colors.muted }, grid: { color: colors.grid }, beginAtZero: true },
+            yMonthly: {
+              type: 'linear',
+              position: 'left',
+              beginAtZero: true,
+              title: { display: true, text: 'Monthly (₹)', color: '#f97316', font: baseFont },
+              ticks: { color: colors.muted },
+              grid: { color: colors.grid },
+            },
+            yYearly: {
+              type: 'linear',
+              position: 'right',
+              beginAtZero: true,
+              title: { display: true, text: 'Yearly (₹)', color: '#c4a5fd', font: baseFont },
+              ticks: { color: colors.muted },
+              grid: { drawOnChartArea: false },
+            },
           },
         },
       })

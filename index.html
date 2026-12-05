@@ -59,7 +59,7 @@
             <p class="hero-kicker">Personal Subscription &amp; Auto-Pay Control</p>
             <h1>Keep every recurring payment visible before it renews</h1>
             <p class="hero-lead">
-              AutoGuard tracks your active subscriptions, flags upcoming and overdue billing dates, extracts line items from uploaded statements, and analyzes recurring spend with three dedicated AI agents.
+              AutoGuard tracks your active subscriptions, highlights monthly pending and completed payments, breaks down category and monthly vs yearly costs, and analyzes recurring spend with three dedicated AI agents.
             </p>
             <div class="hero-actions">
               <button type="button" class="primary" onclick="enterDashboard('Dashboard')">Get Started</button>
@@ -120,11 +120,11 @@
               <button type="button" class="text-btn" onclick="enterDashboard('Upcoming Payments')">View Reminders</button>
             </article>
             <article class="bento-card">
-              <h3>03. Statement Upload &amp; Review</h3>
+              <h3>03. Monthly Pending &amp; Completed</h3>
               <p>
-                Upload PDF, CSV, XLSX, PNG, or JPG bills. AutoGuard extracts candidate items and presents a confirmation screen before saving anything.
+                Track every individual month with dedicated Pending Subscriptions and Completed Subscriptions views so nothing is missed.
               </p>
-              <button type="button" class="text-btn" onclick="enterDashboard('File Uploads')">Upload Documents</button>
+              <button type="button" class="text-btn" onclick="enterDashboard('Upcoming Payments')">Inspect Monthly Status</button>
             </article>
             <article class="bento-card bento-wide" id="analyticsPreview">
               <h3>04. Honest Analytics &amp; Chart.js Views</h3>
@@ -172,11 +172,11 @@
           <div class="benefits-grid">
             <div class="benefit-item">
               <h4>Local SQLite Persistence</h4>
-              <p>Subscriptions, payment history, and uploaded file metadata remain stored in a structured relational SQLite database.</p>
+              <p>Subscriptions, payment history, and monthly billing records remain stored in a structured relational SQLite database.</p>
             </div>
             <div class="benefit-item">
-              <h4>Validated Private Uploads</h4>
-              <p>Documents are validated by extension, MIME type, and size, stored outside public static routes, and downloaded safely.</p>
+              <h4>Monthly Status Clarity</h4>
+              <p>Every month clearly separates pending upcoming charges from completed paid subscriptions with one-click payment logging.</p>
             </div>
             <div class="benefit-item">
               <h4>Server-Side AI Keys</h4>
@@ -220,7 +220,6 @@
           <button type="button" data-page="Subscriptions"><i data-lucide="layers"></i><span>My Subscriptions</span></button>
           <button type="button" data-page="Upcoming Payments"><i data-lucide="clock-3"></i><span>Upcoming Payments</span></button>
           <button type="button" data-page="Payment History"><i data-lucide="history"></i><span>Payment History</span></button>
-          <button type="button" data-page="File Uploads"><i data-lucide="file-up"></i><span>File Uploads</span></button>
           <button type="button" data-page="AI Agents"><i data-lucide="bot"></i><span>AI Agents</span></button>
           <button type="button" data-page="AI Chatbot"><i data-lucide="message-square-text"></i><span>AI Chatbot</span></button>
           <button type="button" data-page="Analytics"><i data-lucide="pie-chart"></i><span>Analytics</span></button>
