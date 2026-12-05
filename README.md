@@ -1,101 +1,187 @@
-# AutoGuard — Smart Subscription & Auto-Pay Tracker
+AutoGuard – Smart Subscription & Auto-Pay Tracker
 
-AutoGuard is a full-stack subscription management, auto-pay reminder, document extraction, and AI spending analytics web application built with HTML5, CSS3, Vanilla JavaScript, Three.js, Chart.js, Python Flask, SQLite, and the Groq Llama API.
+1. Project Overview
 
-## Features
+AutoGuard is a smart subscription management and auto-pay tracking web application designed to help users manage recurring subscriptions, monitor upcoming payments, track expenses and receive financial recommendations.
 
-- **Landing Experience**: Three.js interactive 3D subscription vault visualization with mouse-responsive parallax, reduced-motion support, and CSS fallback.
-- **Subscription Lifecycle Management**: Full CRUD (Add, Edit, Search, Filter by Category/Status, Mark Paid, Cancel, Archive, Renew, Delete) persisted in SQLite.
-- **In-App Reminder System**: Tracks overdue payments, due today, due in 3 days, and due in 7 days, with "Mark Read" and "Mark Paid" actions.
-- **Document Upload & Confirmation**: Supports PDF, CSV, XLSX, PNG, JPG, and JPEG up to 10 MB with safe storage and a confirmation modal before saving anything.
-- **Three Specialized AI Agents**:
-  1. Subscription Monitoring Agent
-  2. Spending Analysis Agent
-  3. Financial Recommendation Agent
-- **AI Financial Chatbot**: Powered by Groq Llama via the Flask backend using live SQLite context, with a grounded local data fallback when no API key is configured.
-- **5 Interactive Chart.js Analytics Views**: Monthly actual spending, yearly actual spending, subscription-wise breakdown, category-wise breakdown, and monthly vs. yearly estimates.
+The application helps users avoid missing renewal dates and understand their monthly and yearly subscription expenses.
 
-## Folder Structure
+2. Objectives
 
-```text
-autoguard/
-├── app.py
-├── database.py
-├── chatbot.py
-├── requirements.txt
-├── .env.example
-├── .gitignore
-├── README.md
-├── agents/
-│   ├── __init__.py
-│   ├── monitoring_agent.py
-│   ├── spending_agent.py
-│   └── recommendation_agent.py
-├── templates/
-│   └── index.html
-├── static/
-│   ├── style.css
-│   ├── app.js
-│   ├── three-hero.js
-│   └── charts.js
-├── uploads/
-└── instance/
-    └── autoguard.db
-```
+- Manage multiple subscriptions in one place.
+- Track upcoming and overdue payments.
+- Maintain payment history.
+- Calculate monthly and yearly expenses.
+- Analyze subscription spending.
+- Extract information from uploaded billing documents.
+- Provide AI-powered chatbot assistance.
+- Suggest ways to optimize subscription expenses.
 
-## Setup Instructions (Windows Command Prompt)
+3. Technologies Used
 
-1. Install Python 3.10 or newer from [python.org](https://www.python.org/downloads/).
-2. Open Command Prompt in the `autoguard` directory and create a virtual environment:
+Frontend
 
-```bat
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-```
+- HTML5
+- CSS3
+- JavaScript
+- Chart.js
+- Three.js
+- Vite
 
-3. Copy `.env.example` to `.env` and add your Groq API key:
+Backend
 
-```bat
-copy .env.example .env
-```
+- Node.js
+- Express.js
+- TypeScript
 
-Edit `.env`:
+Database
 
-```env
-GROQ_API_KEY=gsk_your_actual_key_here
-GROQ_MODEL=llama-3.3-70b-versatile
-```
+- SQLite
 
-4. Run the Flask server:
+AI Integration
 
-```bat
-python app.py
-```
+- Google Gemini API
+- Groq API
+- Llama models
 
-5. Open your browser to:
+Document Processing
 
-```text
-http://127.0.0.1:5000
-```
+- PDF
+- CSV
+- XLSX
+- PNG
+- JPG
 
-## Setup Instructions (macOS / Linux)
+4. Main Features
 
-```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-python app.py
-```
+Subscription Management
 
-## Database & File Storage
+Users can add, edit, view and delete subscription details.
 
-- SQLite database is automatically created and seeded on first boot at `instance/autoguard.db`.
-- Uploaded documents are stored inside `uploads/` using randomized filenames and served only via the authorized `/api/files/<id>/download` endpoint with `X-Content-Type-Options: nosniff`.
+Payment Tracking
 
-## Known Limitations
+Records payment history and helps users monitor payment status.
 
-- AutoGuard manages subscription and payment tracking records locally; it does not initiate real bank auto-debits or cancel external merchant mandates.
-- Image receipts (PNG/JPG) are stored securely and opened in the confirmation modal for manual entry unless an OCR service is added.
-- Historical monthly and yearly spending charts reflect only actual logged payments (`Mark Paid`, manual payment logs, or confirmed bill imports) and display an empty state until payments are recorded.
+Renewal Reminders
+
+Identifies subscriptions that are due soon or overdue.
+
+Spending Analytics
+
+Displays monthly, yearly and category-wise subscription expenses through charts.
+
+AI Chatbot
+
+Allows users to ask questions about subscriptions and spending.
+
+Document Extraction
+
+Supports uploading billing documents to extract relevant subscription information.
+
+Financial Recommendations
+
+Provides suggestions to help users review and optimize subscription expenses.
+
+5. Specialized Agents
+
+AutoGuard contains three specialized financial agents.
+
+1. Subscription Monitoring Agent:
+   Monitors subscription renewal dates and identifies upcoming and overdue payments.
+
+2. Spending Analysis Agent:
+   Calculates subscription expenses and analyzes spending patterns.
+
+3. Financial Recommendation Agent:
+   Identifies potentially unnecessary or overlapping subscriptions and suggests possible savings.
+
+6. Database Structure
+
+The application uses SQLite.
+
+Main database tables:
+
+- subscriptions – Stores subscription information.
+- payments – Stores payment records.
+- uploaded_files – Stores uploaded document information.
+- settings – Stores application settings.
+
+7. API Integration
+
+The application uses REST APIs developed with Express.js for communication between the frontend and backend.
+
+External AI integrations include:
+
+- Google Gemini API
+- Groq API
+
+Valid API keys must be configured through environment variables for external AI services to work.
+
+8. Project Architecture
+
+Frontend:
+HTML, CSS and JavaScript
+
+Backend:
+Node.js, Express.js and TypeScript
+
+Database:
+SQLite
+
+Processing:
+Three specialized financial agents, document extraction and AI chatbot integration.
+
+Output:
+Subscription tracking, payment reminders, spending analytics and financial recommendations.
+
+9. Installation and Setup
+
+Requirements
+
+- Node.js
+- npm
+- Python (for the alternative Python implementation)
+
+Main TypeScript Implementation
+
+1. Download or clone the project.
+
+2. Open the project folder in Visual Studio Code.
+
+3. Install the required dependencies:
+   
+   npm install
+
+4. Configure the required environment variables using the provided .env.example file.
+
+5. Start the application using the development command configured in package.json.
+
+Python Implementation
+
+The project also contains an alternative Python implementation inside the autoguard folder.
+
+It uses Flask and SQLite, with dependencies listed in requirements.txt.
+
+10. Future Enhancements
+
+- Real payment gateway integration.
+- Bank account integration.
+- Email and SMS notifications.
+- Improved receipt OCR.
+- Mobile application support.
+- Enhanced authentication and security.
+- Advanced financial recommendations.
+
+11.Our team
+
+- Ruhi Farha
+- Abhigna Mansani
+- Reddy kiranmayi
+- Vakiti Nischitha
+- 
+
+12. Conclusion
+
+AutoGuard provides a centralized platform for managing subscriptions and tracking recurring expenses.
+
+By combining subscription monitoring, financial analytics, document extraction and AI assistance, the application helps users understand their spending habits and make better financial decisions.
